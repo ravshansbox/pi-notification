@@ -25,8 +25,8 @@ set -g allow-passthrough on
 ## Development
 
 ```bash
-npm install
-npm run check
+pnpm install
+pnpm run check
 ```
 
 ## Releases
