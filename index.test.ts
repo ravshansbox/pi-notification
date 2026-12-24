@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import extension from './index.ts';
@@ -71,4 +75,75 @@ test('does not notify when the user aborts the run', () => {
 
 test('does not notify when a UI prompt starts while the agent is idle', () => {
   assert.equal(settle({}, 'ui_prompt_start', 'tui', true), '');
+});
+
+async function waitFor(condition: () => boolean) {
+  const deadline = Date.now() + 10_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, 'timed out');
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+test('a user in another tmux window with the README tmux config receives the notification when the agent settles', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'pi-notification-'));
+  const socket = join(directory, 'socket');
+  const trigger = join(directory, 'trigger');
+  const config = join(directory, 'tmux.conf');
+  const agent = join(directory, 'agent.mjs');
+  const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+  writeFileSync(config, /```tmux\n([\s\S]*?)```/.exec(readme)![1]!);
+  writeFileSync(
+    agent,
+    `import { existsSync } from 'node:fs';
+import extension from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+const handlers = new Map();
+extension({ on: (name, handler) => handlers.set(name, handler) });
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(trigger)})) return;
+  clearInterval(timer);
+  handlers.get('agent_settled')({ aborted: false }, { mode: 'tui', isIdle: () => true });
+  process.stdout.write('agent-settled');
+  setInterval(() => {}, 1000);
+}, 10);
+`,
+  );
+  const environment: NodeJS.ProcessEnv = { ...process.env, TERM: 'xterm-256color' };
+  delete environment['TMUX'];
+  const tmux = (...argumentList: string[]) =>
+    execFileSync('tmux', ['-S', socket, ...argumentList], { env: environment, encoding: 'utf8' });
+  let output = '';
+  try {
+    const agentPane = tmux(
+      '-f',
+      config,
+      'new-session',
+      '-d',
+      '-P',
+      '-F',
+      '#{pane_id}',
+      '-s',
+      'work',
+      `${process.execPath} ${agent}`,
+    ).trim();
+    const client = spawn(
+      'python3',
+      ['-c', 'import pty,sys; pty.spawn(sys.argv[1:])', 'tmux', '-S', socket, 'attach'],
+      { env: environment, stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    client.stdout.on('data', (chunk) => (output += chunk.toString('latin1')));
+    await waitFor(() => tmux('list-clients').trim() !== '');
+    tmux('new-window', '-t', 'work', 'cat');
+    writeFileSync(trigger, '');
+    await waitFor(() => tmux('capture-pane', '-p', '-t', agentPane).includes('agent-settled'));
+    tmux('send-keys', '-t', 'work', 'sentinel', 'Enter');
+    await waitFor(() => output.includes('sentinel'));
+    assert.ok(
+      output.includes('\x1b]777;notify;Pi;Ready\x07'),
+      'the terminal did not receive the OSC 777 notification',
+    );
+  } finally {
+    tmux('kill-server');
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

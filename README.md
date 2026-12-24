@@ -19,10 +19,14 @@ OSC 777 works in terminals such as Ghostty, WezTerm, iTerm2 and rxvt-unicode.
 Inside tmux, the sequence is wrapped for passthrough. Enable it in your tmux config:
 
 ```tmux
-set -g allow-passthrough on
+set -g allow-passthrough all
 ```
 
+`all` lets programs in any pane, including hidden ones, send passthrough sequences to your terminal. With `on`, you only get notifications while the pi pane is visible, so you miss them from another window or session.
+
 ## Development
+
+The tests need `tmux` and `python3`.
 
 ```bash
 pnpm install
