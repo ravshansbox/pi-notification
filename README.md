@@ -16,13 +16,7 @@ Pi loads the extension from `./index.ts` and sends an OSC 777 desktop notificati
 
 OSC 777 works in terminals such as Ghostty, WezTerm, iTerm2 and rxvt-unicode.
 
-Inside tmux, the sequence is wrapped for passthrough. Enable it in your tmux config:
-
-```tmux
-set -g allow-passthrough all
-```
-
-`all` lets programs in any pane, including hidden ones, send passthrough sequences to your terminal. With `on`, you only get notifications while the pi pane is visible, so you miss them from another window or session.
+Inside tmux, every terminal attached to the same tmux server is notified, whichever session or window it shows. No tmux config is needed. Control mode clients are not notified.
 
 ## Development
 
